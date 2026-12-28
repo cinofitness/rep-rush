@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Rep Rush</title>
-<meta name="claude:search" content="Rep Rush is a push-up rhythm game. Every push-up drops the next beat of the song, and notes slide down three lanes (left, down, right) to a hit line. It tracks your body through the live camera on your phone, or from a video you load, or you tap for each rep. Dark arcade look with orange, white and lime lanes over a perspective floor grid.">
+<meta name="claude:search" content="Rep Rush is a push-up rhythm game. Notes slide down three lanes (left, down, right) on a fixed beat, and each push-up scores a point only if its bottom lands on the beat in the right direction. It tracks your body through the live camera on your phone, or from a video you load, or you tap for each rep. Dark arcade look with orange, white and lime lanes over a perspective floor grid.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -33,6 +33,9 @@ input[type=range]{width:100%;accent-color:var(--or);height:32px}
 .stats div{background:#16171b;border-radius:12px;padding:12px 6px;text-align:center}
 .stats b{display:block;font:400 34px/1.1 Anton,sans-serif;color:var(--li)}
 .stats span{font-size:13px;color:var(--mu)}
+.score{text-align:center;margin:14px 0 0}
+.score b{display:block;font:400 76px/1 Anton,sans-serif;color:var(--or)}
+.score span{font-size:13px;color:var(--mu)}
 </style>
 </head>
 <body>
@@ -41,7 +44,7 @@ input[type=range]{width:100%;accent-color:var(--or);height:32px}
 
 <div id="menu" class="panel"><div class="card">
   <h1>REP <b>RUSH</b></h1>
-  <p class="sub">Every push-up drops the next beat. Stop, and the song stops.</p>
+  <p class="sub">Hit the bottom of every push-up on the beat, the way the note says. On time and the right way scores a point.</p>
   <div class="lbl">Rep tracking</div>
   <div class="row" id="src">
     <button data-v="camera" aria-pressed="true">Live camera</button>
@@ -59,16 +62,18 @@ input[type=range]{width:100%;accent-color:var(--or);height:32px}
   <input type="range" id="sens" min="1" max="10" value="6" aria-label="Rep sensitivity">
   <button class="go" id="start">Start</button>
   <div id="msg" role="status"></div>
-  <p class="note">Prop the phone on the floor about 1.5 m in front of you, screen facing you, so your head, shoulders and hands are in view. Follow the lanes: lean left, go straight down, lean right. Tap the screen if a rep gets missed.</p>
+  <p class="note">Prop the phone on the floor about 1.5 m in front of you, screen facing you, so your head, shoulders and hands are in view. Hold a plank during the 3-2-1 so the game learns your middle. When a note reaches its ring, your chest should be at the bottom: lean left, go straight down, or lean right to match it. The LEAN dot and DEPTH bar show what the camera sees.</p>
 </div></div>
 
 <div id="end" class="panel hide"><div class="card">
   <h1 id="endT">SONG <b>DONE</b></h1>
+  <div class="score"><b id="sS">0/0</b><span>points: on the beat and the right way</span></div>
   <div class="stats">
-    <div><b id="sR">0</b><span>reps</span></div>
-    <div><b id="sP">0</b><span>on the lane</span></div>
+    <div><b id="sT">0</b><span>on the beat</span></div>
+    <div><b id="sW">0</b><span>right way</span></div>
     <div><b id="sC">0</b><span>best combo</span></div>
   </div>
+  <p class="note" style="text-align:center"><b id="sR">0</b> reps counted in all</p>
   <button class="go" id="again">Play again</button>
   <button id="toMenu" style="width:100%;margin-top:10px">Menu</button>
 </div></div>
@@ -80,9 +85,9 @@ input[type=range]{width:100%;accent-color:var(--or);height:32px}
 const $ = id => document.getElementById(id);
 const cv = $('c'), g = cv.getContext('2d'), vid = $('v');
 const LV = {
-  easy:   { n: 12, pat: 'D' },
-  normal: { n: 20, pat: 'DDLRDLDRDDRLDLDRDDLR' },
-  hard:   { n: 30, pat: 'DLRLDRDLDRLRDLDRDLRDDLRLDRDLRD' }
+  easy:   { n: 12, intv: 3200, pat: 'D' },
+  normal: { n: 20, intv: 2600, pat: 'DDLRDLDRDDRLDLDRDDLR' },
+  hard:   { n: 30, intv: 2000, pat: 'DLRLDRDLDRLRDLDRDLRDDLRLDRDLRD' }
 };
 const COL = { L: '#ff6b1a', D: '#f4f1ea', R: '#d4ff3a' };
 const NAME = { L: 'LEFT', D: 'DOWN', R: 'RIGHT' };
@@ -165,20 +170,25 @@ function tone(t, f, dur, type, p, cut) {
 }
 const CH = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]];
 const mf = m => 440 * 2 ** ((m - 69) / 12);
-function playSeg(i, total) {
-  if (!ac) return 0;
-  const t = Math.max(ac.currentTime + 0.02, nextT);
-  const ch = CH[Math.floor(i / 2) % 4], lyr = 1 + Math.floor(i / 4), last = i === total - 1;
-  kick(t); snare(t + BEAT);
-  if (lyr >= 3) kick(t + BEAT * 1.5);
-  if (lyr >= 2) for (let k = 0; k < 4; k++) noise(t + k * BEAT / 2, 'highpass', 7000, k % 2 ? 0.12 : 0.22, 0.05);
-  tone(t, mf(ch[0] - 24), BEAT * 1.8, 'sawtooth', 0.32, 700);
-  if (lyr >= 3) for (const m of ch) tone(t, mf(m), BEAT * 1.9, 'triangle', 0.09, 2400);
-  if (lyr >= 4) [0, 1, 2, 1].forEach((n, k) => tone(t + k * BEAT / 2, mf(ch[n] + 12), 0.18, 'square', 0.07, 3200));
-  if (last) { noise(t + BEAT * 2, 'highpass', 4000, 0.5, 1.6); kick(t + BEAT * 2); for (const m of ch) tone(t + BEAT * 2, mf(m), 1.8, 'triangle', 0.12, 2000); }
-  nextT = t + BEAT * 2;
-  return t;
+/* one bar per rep; its downbeat (the kick) is the moment your chest should be at the bottom */
+const acAt = p => ac.currentTime + (p - performance.now()) / 1000;
+function playBar(p, intv, lyr, k, last) {
+  if (!ac) return;
+  const t = Math.max(ac.currentTime + 0.01, acAt(p)), b = intv / 4000;
+  if (k < 0) { // count-in: four ticks, the last one leads into the first rep
+    for (let i = 0; i < 4; i++) tone(t + i * b, i === 0 ? 1760 : 1320, 0.06, 'square', 0.12, 6000);
+    return;
+  }
+  const ch = CH[Math.floor(k / 2) % 4];
+  kick(t); snare(t + b); kick(t + 2 * b); snare(t + 3 * b);
+  if (lyr >= 2) for (let i = 0; i < 8; i++) noise(t + i * b / 2, 'highpass', 7000, i % 2 ? 0.1 : 0.2, 0.05);
+  tone(t, mf(ch[0] - 24), 4 * b * 0.95, 'sawtooth', 0.3, 700);
+  if (lyr >= 3) for (const m of ch) tone(t, mf(m), 4 * b * 0.95, 'triangle', 0.08, 2400);
+  if (lyr >= 4) [0, 1, 2, 1, 0, 1, 2, 1].forEach((n, i) => tone(t + i * b / 2, mf(ch[n] + 12), 0.16, 'square', 0.06, 3200));
+  if (last) { noise(t + 4 * b, 'highpass', 4000, 0.5, 1.6); kick(t + 4 * b); for (const m of ch) tone(t + 4 * b, mf(m), 1.8, 'triangle', 0.12, 2000); }
 }
+function sparkle() { if (!ac) return; const t = ac.currentTime + 0.005; tone(t, 2093, 0.12, 'triangle', 0.18, 8000); tone(t + 0.05, 3136, 0.14, 'triangle', 0.12, 8000); }
+function buzz() { if (!ac) return; tone(ac.currentTime + 0.005, 110, 0.18, 'square', 0.12, 900); }
 
 /* ---------- rep tracking from video frames (no uploads, all on this device) ---------- */
 const dc = document.createElement('canvas'), dg = dc.getContext('2d', { willReadFrequently: true });
@@ -263,58 +273,121 @@ function loadPose() {
   })().catch(e => { poseTry = null; throw e; });
   return poseTry;
 }
-dbg.state = () => ({ pose: !!pose, lm: !!lm, P: { ...P }, i: st && st.i });
-function resetPose() { P.lo = P.hi = null; P.st = 'up'; lm = null; }
+dbg.state = () => ({ pose: !!pose, lm: !!lm, P: { ...P }, next: st && st.next, score: st && st.score });
+dbg.game = () => st;
+dbg.lm = () => lm;
+dbg.pose = () => pose;
+dbg.track = (l, t) => track(l, t, false);
+dbg.reset = () => resetPose();
+dbg.hitT = k => hitT(k);
+function resetPose() { P.lo = P.hi = P.y = P.x = P.sw = P.bx = null; P.st = 'up'; P.d = 0; P.depth = 0; lm = null; }
+/* A rep is timed at its lowest point. Direction is how far your head and shoulders have
+   moved sideways (on screen) from where they sat at the top of the rep, in shoulder widths. */
+const LAT = 40; // ms between the camera frame and the pose result
+function onRep(lane, tb) {
+  if (dbg.collect) { dbg.collect.push([+((tb - dbg.base) / 1000).toFixed(2), lane, +P.ext.toFixed(2)]); return; }
+  rep(lane, false, tb);
+}
 function poseStep(now) {
   let ts = Math.max(lastTs + 1, Math.round(now)); lastTs = ts;
   const r = pose.detectForVideo(vid, ts);
   lm = r && r.landmarks && r.landmarks[0];
-  if (!lm) return;
-  const a = lm[11], b = lm[12], wa = lm[15], wb = lm[16];
-  if (Math.min(a.visibility ?? 1, b.visibility ?? 1) < 0.4) return;
-  const y = (a.y + b.y) / 2, sw = Math.max(0.05, Math.abs(a.x - b.x));
-  let lean = ((a.x + b.x) / 2 - (wa.x + wb.x) / 2) / sw;
-  if (vid.srcObject) lean = -lean;
-  if (P.lo === null) { P.lo = P.hi = y; }
+  if (lm) track(lm, now, !!vid.srcObject);
+}
+function track(lm, now, mirror) {
+  const a = lm[11], b = lm[12], n = lm[0], va = a.visibility ?? 1, vb = b.visibility ?? 1;
+  if (Math.max(va, vb) < 0.4) return;
+  // both shoulders seen (filmed from the front) or only one (side-on): use what is visible
+  const both = Math.min(va, vb) >= 0.4, s1 = va >= vb ? a : b, w1 = va >= vb ? lm[15] : lm[16];
+  const arm = Math.hypot(s1.x - w1.x, s1.y - w1.y);
+  const swR = Math.max(0.05, both ? Math.max(Math.hypot(a.x - b.x, a.y - b.y), arm * 0.45) : arm * 0.45);
+  const yR = both ? (a.y + b.y) / 2 : s1.y;
+  let xR = both ? (a.x + b.x) / 2 : s1.x;
+  if ((n.visibility ?? 1) > 0.5) xR = (xR * 2 + n.x) / 3;
+  if (mirror) xR = 1 - xR; // the camera picture is shown mirrored, so work in screen directions
+  P.sw = P.sw == null ? swR : P.sw + (swR - P.sw) * 0.08;
+  P.y = P.y == null ? yR : P.y + (yR - P.y) * 0.6;
+  P.x = P.x == null ? xR : P.x + (xR - P.x) * 0.5;
+  const y = P.y, x = P.x, sw = P.sw;
+  if (P.lo === null) { P.lo = P.hi = y; P.bx = x; }
   P.lo = y < P.lo ? y : P.lo + (y - P.lo) * 0.004;
   P.hi = y > P.hi ? y : P.hi + (y - P.hi) * 0.004;
-  const range = P.hi - P.lo, need = sw * (0.12 + (10 - set.sens) * 0.035);
-  if (range < need) return;
-  if (P.st === 'up' && y > P.lo + range * 0.62) { P.st = 'down'; P.bot = y; P.lean = lean; }
-  else if (P.st === 'down') {
-    if (y > P.bot) { P.bot = y; P.lean = lean; }
-    if (y < P.lo + range * 0.35) { P.st = 'up'; rep(P.lean < -0.3 ? 'L' : P.lean > 0.3 ? 'R' : 'D', false); }
-  }
+  const range = P.hi - P.lo, need = sw * (0.1 + (10 - set.sens) * 0.03);
+  P.thr = 0.1 + (10 - set.sens) * 0.03;
+  P.depth = range >= need ? Math.min(1, Math.max(0, (y - P.lo) / range)) : 0;
+  if (P.st === 'up' && (range < need || y < P.lo + range * 0.3))
+    P.bx += (x - P.bx) * (st && st.playing ? 0.05 : 0.2);
+  P.d = (x - P.bx) / sw;
+  if (P.st === 'up') {
+    if (range >= need && y > P.lo + range * 0.6) { P.st = 'down'; P.bot = y; P.bt = now; P.ext = P.d; }
+  } else if (P.st === 'down') {
+    if (y > P.bot) { P.bot = y; P.bt = now; }
+    if (Math.abs(P.d) > Math.abs(P.ext)) P.ext = P.d;
+    if (y < P.bot - Math.max(need * 0.35, (P.bot - P.lo) * 0.18)) {
+      P.st = 'rise';
+      onRep(P.ext < -P.thr ? 'L' : P.ext > P.thr ? 'R' : 'D', P.bt - LAT);
+    }
+  } else if (y < P.lo + range * 0.35) P.st = 'up';
 }
+/* test helper: run the tracker over a loaded video frame by frame and list each rep's bottom time */
+dbg.scanPose = async (fps = 15) => {
+  await loadPose(); resetPose(); vid.pause();
+  const step = t => new Promise(r => { vid.addEventListener('seeked', r, { once: true }); vid.currentTime = t; });
+  dbg.base = lastTs + 1000; dbg.collect = []; const trace = [];
+  for (let t = 0; t < vid.duration; t += 1 / fps) {
+    await step(t); poseStep(dbg.base + t * 1000);
+    if (P.y != null) trace.push([+t.toFixed(2), +P.depth.toFixed(2), +P.d.toFixed(2), P.st]);
+  }
+  const reps = dbg.collect; dbg.collect = null; return { reps, trace };
+};
 
 /* ---------- game ---------- */
+/* Fixed tempo: note k must be hit (chest at the bottom) at hitT(k). A point needs the right
+   timing (within GOOD) AND the right direction. Missed or late reps score nothing. */
+const WIN = { perfect: 170, good: 380 };
 function newGame() {
   const L = LV[set.lvl];
-  st = { n: L.n, pat: L.pat, i: 0, on: 0, combo: 0, best: 0, last: 0, intv: 1400, fx: [], t0: performance.now(), playing: false, done: false };
-  nextT = 0;
+  st = { n: L.n, pat: L.pat, intv: L.intv, tr: Math.min(1900, L.intv * 0.85), next: 0, bar: -1,
+    score: 0, perfect: 0, onTime: 0, right: 0, reps: 0, combo: 0, best: 0, lastRep: 0,
+    fx: [], judged: [], t0: performance.now(), p0: 0, playing: false, done: false };
 }
-const need = () => st.pat[st.i % st.pat.length];
-function rep(lane, manual) {
+const hitT = k => st.p0 + (k + 1) * st.intv;
+const need = () => st.pat[Math.min(st.next, st.n - 1) % st.pat.length];
+function judge(k, label, good, sub) {
+  st.judged[k] = true;
+  st.fx.push({ lane: st.pat[k % st.pat.length], t: performance.now(), j: label, good, sub });
+}
+function miss(k) { st.combo = 0; judge(k, 'MISS', false, 'no rep on the beat'); buzz(); }
+function rep(lane, manual, tb) {
   if (!st || !st.playing || st.done) return;
-  const now = performance.now();
-  if (now - st.last < 380) return;
-  const want = need();
-  const hit = set.src === 'tap' || (!manual && lane === want);
-  if (st.last) st.intv = st.intv * 0.6 + Math.min(2600, Math.max(600, now - st.last)) * 0.4;
-  st.last = now;
-  const t = playSeg(st.i, st.n);
-  const delay = ac ? Math.max(0, (t - ac.currentTime) * 1000) : 0;
-  if (hit) st.on++;
-  st.combo++; st.best = Math.max(st.best, st.combo);
-  st.fx.push({ lane: want, t: now + delay, j: hit ? 'PERFECT' : 'GOOD' });
-  st.i++;
-  if (st.i >= st.n) { st.done = true; setTimeout(finish, 1800); }
+  const now = performance.now(); tb = tb ?? now;
+  if (now - st.lastRep < 450) return; st.lastRep = now;
+  let k = -1, best = 1e9;
+  for (let j = st.next; j < Math.min(st.n, st.next + 2); j++) { const d = Math.abs(tb - hitT(j)); if (d < best) { best = d; k = j; } }
+  if (k < 0 || best > st.intv * 0.5) return; // a rep nowhere near a note doesn't count
+  for (let j = st.next; j < k; j++) miss(j);
+  st.next = k + 1;
+  const dt = tb - hitT(k), ad = Math.abs(dt), want = st.pat[k % st.pat.length];
+  let tm = ad <= WIN.perfect ? 'PERFECT' : ad <= WIN.good ? 'GOOD' : dt < 0 ? 'EARLY' : 'LATE';
+  if (manual && tm === 'PERFECT') tm = 'GOOD';
+  const onTime = tm === 'PERFECT' || tm === 'GOOD', okLane = lane === want;
+  st.reps++; if (onTime) st.onTime++; if (okLane) st.right++;
+  const ms = (dt >= 0 ? '+' : '−') + Math.round(ad) + ' ms';
+  if (onTime && okLane) {
+    st.score++; if (tm === 'PERFECT') st.perfect++;
+    st.combo++; st.best = Math.max(st.best, st.combo);
+    judge(k, tm, true, ms); if (tm === 'PERFECT') sparkle();
+  } else {
+    st.combo = 0; buzz();
+    judge(k, okLane ? tm : 'WRONG WAY', false, okLane ? ms + (dt < 0 ? ' too early' : ' too late') : 'you went ' + NAME[lane]);
+  }
 }
 function finish() {
   if (!st) return;
   vid.pause();
-  $('sR').textContent = st.i; $('sP').textContent = st.on; $('sC').textContent = st.best;
-  $('endT').innerHTML = st.i >= st.n ? 'SONG <b>DONE</b>' : 'SONG <b>STOPPED</b>';
+  $('sS').textContent = `${st.score}/${st.n}`;
+  $('sR').textContent = st.reps; $('sT').textContent = st.onTime; $('sW').textContent = st.right; $('sC').textContent = st.best;
+  $('endT').innerHTML = st.score === st.n ? 'FLAWLESS <b>RUN</b>' : 'SONG <b>DONE</b>';
   $('end').classList.remove('hide'); $('hud').classList.add('hide');
   st.playing = false;
 }
@@ -354,6 +427,8 @@ vid.addEventListener('ended', () => { if (st && !st.done) setTimeout(finish, 120
 cv.addEventListener('pointerdown', () => rep(st ? need() : 'D', set.src !== 'tap'));
 addEventListener('keydown', e => {
   if (e.code === 'Space' && st) { e.preventDefault(); rep(need(), set.src !== 'tap'); }
+  const ak = { ArrowLeft: 'L', ArrowDown: 'D', ArrowRight: 'R' }[e.code];
+  if (ak && st) { e.preventDefault(); rep(ak, false); }
   if (e.code === 'Escape' && st) toMenu();
 });
 
@@ -399,17 +474,24 @@ function draw(now) {
   }
 
   // game timing
-  let base = (now / 1400) % 1, want = 'D', idx = 0;
+  let want = st ? '' : 'D';
   if (st) {
-    const since = now - st.t0;
-    if (!st.playing && since > 3000) {
-      st.playing = true; st.last = 0; st.t0 = now;
+    if (!st.playing && now - st.t0 > 3000) {
+      st.playing = true; st.p0 = now;
       if (set.src === 'video' && vid.src) vid.play().catch(() => {});
     }
-    want = st.done ? '' : need(); idx = st.i;
-    base = st.playing ? (st.last ? Math.min(1, (now - st.last) / st.intv) : 1) : 0;
-    if (st.playing && st.last && now - st.last > 3500) st.combo = 0;
-    if (st.playing && !st.done && set.src !== 'tap' && vid.readyState >= 2 && now - lastDet > 30) {
+    if (st.playing && !st.done) {
+      want = need();
+      // keep the beat scheduled just ahead of time; its layers grow with the combo
+      while (st.bar < st.n && st.p0 + (st.bar + 1) * st.intv < now + 200) {
+        const k = st.bar;
+        playBar(st.p0 + (k + 1) * st.intv, st.intv, 1 + Math.min(3, Math.floor(st.combo / 3)), k, k === st.n - 1);
+        st.bar++;
+      }
+      while (st.next < st.n && now > hitT(st.next) + st.intv * 0.5) miss(st.next++);
+      if (st.next >= st.n) { st.done = true; setTimeout(finish, 1500); }
+    }
+    if (!st.done && set.src !== 'tap' && vid.readyState >= 2 && now - lastDet > 30) {
       const vt = vid.srcObject ? now : vid.currentTime;
       if (vt !== lastVT && pose) { lastVT = vt; lastDet = now; try { poseStep(now); } catch (e) { pose = null; } }
       else if (vt !== lastVT) { lastVT = vt; lastDet = now; const r = detect(!!vid.srcObject); if (r) { repLogic(r.sy, r.sx); if (dbg.log.length < 2000) dbg.log.push([+(vid.currentTime || 0).toFixed(2), +r.sy.toFixed(2), +r.sx.toFixed(2), +aY.toFixed(2), rs]); } }
@@ -426,26 +508,55 @@ function draw(now) {
     g.fillText(NAME[ln], x, hy);
   });
 
-  // notes
-  const pat = st ? st.pat : 'DLRD', left = st ? st.n - st.i : 4;
-  for (let j = Math.min(3, left - 1); j >= 0; j--) {
-    const u = base - j * 0.34; if (u < 0) continue;
-    const ln = pat[(idx + j) % pat.length], k = ln === 'L' ? -1 : ln === 'R' ? 1 : 0;
-    const y = vy + (hy - vy) * u, x = cx + k * lw * u, w = lw * 0.72 * Math.max(0.15, u), h = 6 + 12 * u;
-    const pulse = j === 0 && u >= 1 ? 1 + 0.08 * Math.sin(now / 90) : 1;
-    g.fillStyle = COL[ln]; g.shadowColor = COL[ln]; g.shadowBlur = 16 * u;
-    rr(x - w * pulse / 2, y - h / 2, w * pulse, h, h / 2); g.fill(); g.shadowBlur = 0;
+  // notes: each reaches its ring exactly on its beat
+  const note = (ln, u) => {
+    const k = ln === 'L' ? -1 : ln === 'R' ? 1 : 0, uu = Math.min(u, 1.1);
+    const y = vy + (hy - vy) * uu, x = cx + k * lw * uu, w = lw * 0.72 * Math.max(0.15, uu), h = 6 + 12 * uu;
+    g.globalAlpha = u > 1 ? Math.max(0, 1 - (u - 1) * 4) : 1;
+    g.fillStyle = COL[ln]; g.shadowColor = COL[ln]; g.shadowBlur = 16 * uu;
+    rr(x - w / 2, y - h / 2, w, h, h / 2); g.fill(); g.shadowBlur = 0; g.globalAlpha = 1;
+  };
+  if (!st) {
+    const base = (now / 1400) % 1;
+    for (let j = 3; j >= 0; j--) { const u = base + j * 0.34; if (u <= 1) note('DLRD'[j], u); }
+  } else if (st.playing) {
+    for (let k = Math.min(st.n - 1, st.next + 5); k >= st.next; k--) {
+      if (st.judged[k]) continue;
+      const u = 1 - (hitT(k) - now) / st.tr; if (u < 0) continue;
+      note(st.pat[k % st.pat.length], u);
+    }
+  }
+
+  // live body readout: sideways lean meter and depth bar, so you can see what the camera reads
+  if (st && set.src !== 'tap' && (pose ? lm : true)) {
+    const my = hy + 150, mw = lw * 2, thr = P.thr || 0.25, d = pose ? P.d : 0;
+    const zone = d < -thr ? 'L' : d > thr ? 'R' : 'D';
+    g.fillStyle = 'rgba(244,241,234,.12)'; rr(cx - mw / 2, my - 4, mw, 8, 4); g.fill();
+    g.fillStyle = 'rgba(244,241,234,.4)';
+    for (const s of [-1, 1]) g.fillRect(cx + s * mw / 2 * (thr / (thr * 2.2)) - 1, my - 9, 2, 18);
+    const mx = cx + Math.max(-1, Math.min(1, d / (thr * 2.2))) * mw / 2;
+    g.fillStyle = COL[zone]; g.beginPath(); g.arc(mx, my, 9, 0, 7); g.fill();
+    g.font = '800 11px Inter,sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(244,241,234,.6)';
+    g.fillText('LEAN', cx, my + 24);
+    const bx = W - 26, bt = hy - 70, bh2 = 140, dep = pose ? P.depth : 0;
+    g.fillStyle = 'rgba(244,241,234,.12)'; rr(bx - 5, bt, 10, bh2, 5); g.fill();
+    g.fillStyle = P.st === 'down' ? '#ff6b1a' : '#d4ff3a'; rr(bx - 5, bt, 10, bh2 * dep, 5); g.fill();
+    g.fillStyle = 'rgba(244,241,234,.5)'; g.fillRect(bx - 9, bt + bh2 * 0.6 - 1, 18, 2);
+    g.fillStyle = 'rgba(244,241,234,.6)'; g.fillText('DEPTH', bx - 6, bt - 8);
   }
 
   // hit effects
   if (st) st.fx = st.fx.filter(f => {
-    const a = (now - f.t) / 600; if (a < 0) return true; if (a > 1) return false;
+    const a = (now - f.t) / 800; if (a < 0) return true; if (a > 1) return false;
     const k = f.lane === 'L' ? -1 : f.lane === 'R' ? 1 : 0, x = cx + k * lw;
-    g.globalAlpha = 1 - a; g.strokeStyle = COL[f.lane]; g.lineWidth = 6 * (1 - a);
-    g.beginPath(); g.ellipse(x, hy, lw * (0.42 + a * 0.5), 18 + a * 26, 0, 0, Math.PI * 2); g.stroke();
-    g.fillStyle = f.j === 'PERFECT' ? '#d4ff3a' : '#f4f1ea';
+    g.globalAlpha = 1 - a;
+    if (f.good) { g.strokeStyle = COL[f.lane]; g.lineWidth = 6 * (1 - a);
+      g.beginPath(); g.ellipse(x, hy, lw * (0.42 + a * 0.5), 18 + a * 26, 0, 0, Math.PI * 2); g.stroke(); }
+    g.fillStyle = f.good ? (f.j === 'PERFECT' ? '#d4ff3a' : '#f4f1ea') : '#ff4d4d';
     g.font = `400 ${Math.round(30 + 10 * (1 - a))}px Anton,Impact,sans-serif`; g.textAlign = 'center';
-    g.fillText(f.j, cx, hy - 70 - a * 30); g.globalAlpha = 1;
+    g.fillText(f.j, cx, hy - 74 - a * 26);
+    if (f.sub) { g.font = '600 13px Inter,sans-serif'; g.fillStyle = 'rgba(244,241,234,.8)'; g.fillText(f.sub, cx, hy - 50 - a * 26); }
+    g.globalAlpha = 1;
     return true;
   });
 
@@ -455,15 +566,18 @@ function draw(now) {
   g.fillText('REP RUSH', cx, H * 0.065);
   if (st) {
     g.fillStyle = '#2a2b31'; g.fillRect(0, 0, W, 5);
-    g.fillStyle = '#ff6b1a'; g.fillRect(0, 0, W * st.i / st.n, 5);
+    g.fillStyle = '#ff6b1a'; g.fillRect(0, 0, W * st.next / st.n, 5);
     if (!st.playing) {
       const n = Math.ceil(3 - (now - st.t0) / 1000);
       g.font = '400 96px Anton,Impact,sans-serif'; g.fillStyle = '#f4f1ea';
       g.fillText(n > 0 ? n : 'GO', cx, hy - 60);
+      g.font = '800 15px Inter,sans-serif'; g.fillStyle = '#d4ff3a';
+      g.fillText(set.src === 'tap' ? 'TAP ON THE BEAT' : 'HOLD A PLANK · HIT THE BOTTOM ON THE BEAT', cx, hy - 14);
     } else {
       g.font = '400 54px Anton,Impact,sans-serif'; g.fillStyle = '#f4f1ea';
-      g.fillText(`${st.i}/${st.n}`, cx, hy + 84);
-      if (st.combo > 1) { g.font = '800 15px Inter,sans-serif'; g.fillStyle = '#d4ff3a'; g.fillText(`COMBO ×${st.combo}`, cx, hy + 110); }
+      g.fillText(`${st.score}/${st.n}`, cx, hy + 84);
+      g.font = '800 11px Inter,sans-serif'; g.fillStyle = 'rgba(244,241,234,.6)'; g.fillText('POINTS', cx, hy + 100);
+      if (st.combo > 1) { g.font = '800 15px Inter,sans-serif'; g.fillStyle = '#d4ff3a'; g.fillText(`COMBO ×${st.combo}`, cx, hy + 120); }
     }
   }
 }
