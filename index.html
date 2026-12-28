@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Rep Rush</title>
+<meta name="claude:search" content="Rep Rush is a push-up rhythm game. Every push-up drops the next beat of the song, and notes slide down three lanes (left, down, right) to a hit line. It tracks your body through the live camera on your phone, or from a video you load, or you tap for each rep. Dark arcade look with orange, white and lime lanes over a perspective floor grid.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0c0d10;--ink:#f4f1ea;--or:#ff6b1a;--li:#d4ff3a;--mu:#a2a2ab}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+.panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));background:rgba(12,13,16,.8);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
+.card{width:min(440px,100%);max-height:100%;overflow:auto;padding:4px}
+h1{font:400 52px/1.05 Anton,Impact,sans-serif;margin:0;letter-spacing:.01em}
+h1 b{color:var(--or);font-weight:400}
+.sub{color:var(--mu);margin:8px 0 18px}
+.lbl{font-size:13px;color:var(--mu);margin:16px 0 8px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+button{font:600 15px Inter,sans-serif;min-height:48px;border-radius:12px;border:1.5px solid #2c2d33;background:#16171b;color:var(--ink);cursor:pointer;padding:8px 10px}
+button[aria-pressed=true]{border-color:var(--or);background:#2a170c;color:#fff}
+button:focus-visible{outline:3px solid var(--li);outline-offset:2px}
+.go{width:100%;margin-top:22px;background:var(--or);border-color:var(--or);color:#140800;font-weight:800;font-size:18px;min-height:56px}
+.note{font-size:13px;color:var(--mu);margin:12px 0 0}
+input[type=range]{width:100%;accent-color:var(--or);height:32px}
+#hud{position:fixed;right:12px;top:max(12px,env(safe-area-inset-top));display:flex;gap:8px}
+#hud button{min-height:44px;font-size:14px;background:rgba(22,23,27,.75)}
+.hide{display:none!important}
+#msg{color:var(--or);font-size:14px;margin-top:10px;min-height:1.2em}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:18px 0 4px}
+.stats div{background:#16171b;border-radius:12px;padding:12px 6px;text-align:center}
+.stats b{display:block;font:400 34px/1.1 Anton,sans-serif;color:var(--li)}
+.stats span{font-size:13px;color:var(--mu)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Rep Rush game"></canvas>
+<video id="v" playsinline muted autoplay style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none"></video>
+
+<div id="menu" class="panel"><div class="card">
+  <h1>REP <b>RUSH</b></h1>
+  <p class="sub">Every push-up drops the next beat. Stop, and the song stops.</p>
+  <div class="lbl">Rep tracking</div>
+  <div class="row" id="src">
+    <button data-v="camera" aria-pressed="true">Live camera</button>
+    <button data-v="video">Load a video</button>
+    <button data-v="tap">Tap / Space</button>
+  </div>
+  <input type="file" id="file" accept="video/*" class="hide">
+  <div class="lbl">Level</div>
+  <div class="row" id="lvl">
+    <button data-v="easy">Easy · 12</button>
+    <button data-v="normal" aria-pressed="true">Normal · 20</button>
+    <button data-v="hard">Hard · 30</button>
+  </div>
+  <div class="lbl">Rep sensitivity</div>
+  <input type="range" id="sens" min="1" max="10" value="6" aria-label="Rep sensitivity">
+  <button class="go" id="start">Start</button>
+  <div id="msg" role="status"></div>
+  <p class="note">Prop the phone on the floor about 1.5 m in front of you, screen facing you, so your head, shoulders and hands are in view. Follow the lanes: lean left, go straight down, lean right. Tap the screen if a rep gets missed.</p>
+</div></div>
+
+<div id="end" class="panel hide"><div class="card">
+  <h1 id="endT">SONG <b>DONE</b></h1>
+  <div class="stats">
+    <div><b id="sR">0</b><span>reps</span></div>
+    <div><b id="sP">0</b><span>on the lane</span></div>
+    <div><b id="sC">0</b><span>best combo</span></div>
+  </div>
+  <button class="go" id="again">Play again</button>
+  <button id="toMenu" style="width:100%;margin-top:10px">Menu</button>
+</div></div>
+
+<div id="hud" class="hide"><button id="quit">Menu</button></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const cv = $('c'), g = cv.getContext('2d'), vid = $('v');
+const LV = {
+  easy:   { n: 12, pat: 'D' },
+  normal: { n: 20, pat: 'DDLRDLDRDDRLDLDRDDLR' },
+  hard:   { n: 30, pat: 'DLRLDRDLDRLRDLDRDLRDDLRLDRDLRD' }
+};
+const COL = { L: '#ff6b1a', D: '#f4f1ea', R: '#d4ff3a' };
+const NAME = { L: 'LEFT', D: 'DOWN', R: 'RIGHT' };
+const set = { src: 'camera', lvl: 'normal', sens: 6 };
+let st = null, stream = null, fileURL = null;
+
+/* ---------- menu ---------- */
+function syncUI() {
+  for (const [id, k] of [['src', 'src'], ['lvl', 'lvl']])
+    for (const b of $(id).children) b.setAttribute('aria-pressed', b.dataset.v === set[k]);
+  $('sens').value = set.sens;
+}
+function group(id, key) {
+  $(id).addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    set[key] = b.dataset.v; syncUI();
+    if (key === 'src' && set.src === 'video') $('file').click();
+  });
+}
+group('src', 'src'); group('lvl', 'lvl');
+$('sens').addEventListener('input', e => { set.sens = +e.target.value; });
+$('file').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (fileURL) URL.revokeObjectURL(fileURL);
+  fileURL = URL.createObjectURL(f);
+  vid.srcObject = null; vid.src = fileURL; vid.load();
+  $('msg').textContent = 'Video loaded: ' + f.name;
+});
+
+/* ---------- canvas ---------- */
+let W = 0, H = 0;
+function size() {
+  const d = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+}
+addEventListener('resize', size); size();
+
+/* ---------- audio: a beat built in the browser, one 2-beat bar per rep ---------- */
+let ac = null, master = null, nbuf = null, nextT = 0;
+const BEAT = 0.5;
+function initAudio() {
+  try {
+    if (!ac) {
+      ac = new (window.AudioContext || window.webkitAudioContext)();
+      const comp = ac.createDynamicsCompressor();
+      master = ac.createGain(); master.gain.value = 0.8;
+      master.connect(comp); comp.connect(ac.destination);
+      nbuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const d = nbuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === 'suspended') ac.resume();
+  } catch (e) { ac = null; }
+}
+function env(gn, t, a, p, dec) {
+  gn.gain.setValueAtTime(0.0001, t);
+  gn.gain.exponentialRampToValueAtTime(p, t + a);
+  gn.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
+}
+function kick(t) {
+  const o = ac.createOscillator(), gn = ac.createGain();
+  o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+  env(gn, t, 0.003, 1, 0.35); o.connect(gn).connect(master); o.start(t); o.stop(t + 0.45);
+}
+function noise(t, type, f, p, dec) {
+  const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), gn = ac.createGain();
+  s.buffer = nbuf; fl.type = type; fl.frequency.value = f; env(gn, t, 0.002, p, dec);
+  s.connect(fl).connect(gn).connect(master); s.start(t); s.stop(t + dec + 0.05);
+}
+function snare(t) {
+  noise(t, 'bandpass', 1800, 0.7, 0.18);
+  const o = ac.createOscillator(), gn = ac.createGain();
+  o.frequency.value = 190; env(gn, t, 0.002, 0.35, 0.1); o.connect(gn).connect(master); o.start(t); o.stop(t + 0.15);
+}
+function tone(t, f, dur, type, p, cut) {
+  const o = ac.createOscillator(), gn = ac.createGain(), fl = ac.createBiquadFilter();
+  o.type = type; o.frequency.value = f; fl.type = 'lowpass'; fl.frequency.value = cut;
+  env(gn, t, 0.01, p, dur); o.connect(fl).connect(gn).connect(master); o.start(t); o.stop(t + dur + 0.1);
+}
+const CH = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]];
+const mf = m => 440 * 2 ** ((m - 69) / 12);
+function playSeg(i, total) {
+  if (!ac) return 0;
+  const t = Math.max(ac.currentTime + 0.02, nextT);
+  const ch = CH[Math.floor(i / 2) % 4], lyr = 1 + Math.floor(i / 4), last = i === total - 1;
+  kick(t); snare(t + BEAT);
+  if (lyr >= 3) kick(t + BEAT * 1.5);
+  if (lyr >= 2) for (let k = 0; k < 4; k++) noise(t + k * BEAT / 2, 'highpass', 7000, k % 2 ? 0.12 : 0.22, 0.05);
+  tone(t, mf(ch[0] - 24), BEAT * 1.8, 'sawtooth', 0.32, 700);
+  if (lyr >= 3) for (const m of ch) tone(t, mf(m), BEAT * 1.9, 'triangle', 0.09, 2400);
+  if (lyr >= 4) [0, 1, 2, 1].forEach((n, k) => tone(t + k * BEAT / 2, mf(ch[n] + 12), 0.18, 'square', 0.07, 3200));
+  if (last) { noise(t + BEAT * 2, 'highpass', 4000, 0.5, 1.6); kick(t + BEAT * 2); for (const m of ch) tone(t + BEAT * 2, mf(m), 1.8, 'triangle', 0.12, 2000); }
+  nextT = t + BEAT * 2;
+  return t;
+}
+
+/* ---------- rep tracking from video frames (no uploads, all on this device) ---------- */
+const dc = document.createElement('canvas'), dg = dc.getContext('2d', { willReadFrequently: true });
+const DW = 48;
+let pR = null, pC = null, pY = 0, pX = 0, bY = 0, bX = 0, aY = 0, aX = 0, rs = 'up', peak = 0, peakX = 0, lastDet = 0, lastVT = -1;
+function resetDet() { pR = pC = null; pY = pX = bY = bX = aY = aX = 0; rs = 'up'; lastVT = -1; }
+function shift(a, b, m) {
+  let best = 0, bv = 1e9; const vals = [];
+  for (let s = -m; s <= m; s++) {
+    let sum = 0, n = 0;
+    for (let i = Math.max(0, s); i < Math.min(a.length, a.length + s); i++) { sum += Math.abs(b[i] - a[i - s]); n++; }
+    const v = sum / n; vals.push(v); if (v < bv) { bv = v; best = s; }
+  }
+  const k = best + m;
+  if (k > 0 && k < vals.length - 1) {
+    const l = vals[k - 1], c = vals[k], r = vals[k + 1], den = l - 2 * c + r;
+    if (den > 0) return best + 0.5 * (l - r) / den;
+  }
+  return best;
+}
+function detect(mirror) {
+  const sw = vid.videoWidth, sh = vid.videoHeight; if (!sw || !sh) return null;
+  const DH = Math.max(16, Math.round(DW * sh / sw));
+  if (dc.width !== DW || dc.height !== DH) { dc.width = DW; dc.height = DH; pR = null; }
+  dg.drawImage(vid, 0, 0, DW, DH);
+  const d = dg.getImageData(0, 0, DW, DH).data;
+  const R = new Float32Array(DH), C = new Float32Array(DW);
+  const x0 = Math.floor(DW * 0.15), x1 = Math.ceil(DW * 0.85), y0 = Math.floor(DH * 0.1), y1 = Math.ceil(DH * 0.95);
+  for (let y = 0; y < DH; y++) for (let x = 0; x < DW; x++) {
+    const i = (y * DW + x) * 4, l = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    if (x >= x0 && x < x1) R[y] += l;
+    if (y >= y0 && y < y1) C[x] += l;
+  }
+  for (let y = 0; y < DH; y++) R[y] /= (x1 - x0);
+  for (let x = 0; x < DW; x++) C[x] /= (y1 - y0);
+  if (pR) {
+    let df = 0; for (let y = 0; y < DH; y++) df += Math.abs(R[y] - pR[y]); df /= DH;
+    if (df > 18) { pR = R; pC = C; pY = pX = bY = bX = 0; rs = 'up'; return { sy: 0, sx: 0 }; }
+  }
+  if (pR) { pY += shift(pR, R, 4); pX += (mirror ? -1 : 1) * shift(pC, C, 4); }
+  pR = R; pC = C;
+  bY += (pY - bY) * 0.035; bX += (pX - bX) * 0.035;
+  const sy = pY - bY, sx = pX - bX;
+  aY = Math.max(aY * 0.996, Math.abs(sy)); aX = Math.max(aX * 0.996, Math.abs(sx));
+  return { sy, sx };
+}
+const dbg = { log: [], reps: [] };
+window.__rr = dbg;
+dbg.scan = async (fps = 30) => {
+  resetDet(); dbg.reps = []; const out = []; vid.pause();
+  const step = t => new Promise(r => { vid.addEventListener('seeked', r, { once: true }); vid.currentTime = t; });
+  for (let t = 0; t < vid.duration; t += 1 / fps) {
+    await step(t); const r = detect(false); if (!r) continue;
+    const before = rs; const thr = Math.max(aY * 0.4, (11 - set.sens) * 0.12);
+    repLogic.call(null, r.sy, r.sx, true);
+    out.push([+t.toFixed(2), +r.sy.toFixed(2), +r.sx.toFixed(2), +thr.toFixed(2), rs]);
+  }
+  return out;
+};
+function laneOf(x) { const k = Math.max(aX * 0.35, 0.5); return x < -k ? 'L' : x > k ? 'R' : 'D'; }
+function repLogic(sy, sx, scan) {
+  const thr = Math.max(aY * 0.4, (11 - set.sens) * 0.12);
+  if (rs === 'up') { if (sy > thr) { rs = 'down'; peak = sy; peakX = sx; } }
+  else if (rs === 'down') {
+    if (sy > peak) { peak = sy; peakX = sx; }
+    if (sy < peak - thr * 0.6) { rs = 'rise'; if (scan) dbg.reps.push([+vid.currentTime.toFixed(2), laneOf(peakX)]); else rep(laneOf(peakX), false); }
+  } else if (sy < thr * 0.3) rs = 'up';
+}
+
+/* ---------- body tracking (MediaPipe pose, runs on this device) ---------- */
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+let pose = null, poseTry = null, lm = null, lastTs = 0;
+const P = { lo: null, hi: null, st: 'up', bot: 0, lean: 0 };
+function loadPose() {
+  if (!poseTry) poseTry = (async () => {
+    const m = await import(MP + '/vision_bundle.mjs');
+    const fs = await m.FilesetResolver.forVisionTasks(MP + '/wasm');
+    const mk = d => m.PoseLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: MODEL, delegate: d }, runningMode: 'VIDEO', numPoses: 1 });
+    try { pose = await mk('GPU'); } catch (e) { pose = await mk('CPU'); }
+    return pose;
+  })().catch(e => { poseTry = null; throw e; });
+  return poseTry;
+}
+dbg.state = () => ({ pose: !!pose, lm: !!lm, P: { ...P }, i: st && st.i });
+function resetPose() { P.lo = P.hi = null; P.st = 'up'; lm = null; }
+function poseStep(now) {
+  let ts = Math.max(lastTs + 1, Math.round(now)); lastTs = ts;
+  const r = pose.detectForVideo(vid, ts);
+  lm = r && r.landmarks && r.landmarks[0];
+  if (!lm) return;
+  const a = lm[11], b = lm[12], wa = lm[15], wb = lm[16];
+  if (Math.min(a.visibility ?? 1, b.visibility ?? 1) < 0.4) return;
+  const y = (a.y + b.y) / 2, sw = Math.max(0.05, Math.abs(a.x - b.x));
+  let lean = ((a.x + b.x) / 2 - (wa.x + wb.x) / 2) / sw;
+  if (vid.srcObject) lean = -lean;
+  if (P.lo === null) { P.lo = P.hi = y; }
+  P.lo = y < P.lo ? y : P.lo + (y - P.lo) * 0.004;
+  P.hi = y > P.hi ? y : P.hi + (y - P.hi) * 0.004;
+  const range = P.hi - P.lo, need = sw * (0.12 + (10 - set.sens) * 0.035);
+  if (range < need) return;
+  if (P.st === 'up' && y > P.lo + range * 0.62) { P.st = 'down'; P.bot = y; P.lean = lean; }
+  else if (P.st === 'down') {
+    if (y > P.bot) { P.bot = y; P.lean = lean; }
+    if (y < P.lo + range * 0.35) { P.st = 'up'; rep(P.lean < -0.3 ? 'L' : P.lean > 0.3 ? 'R' : 'D', false); }
+  }
+}
+
+/* ---------- game ---------- */
+function newGame() {
+  const L = LV[set.lvl];
+  st = { n: L.n, pat: L.pat, i: 0, on: 0, combo: 0, best: 0, last: 0, intv: 1400, fx: [], t0: performance.now(), playing: false, done: false };
+  nextT = 0;
+}
+const need = () => st.pat[st.i % st.pat.length];
+function rep(lane, manual) {
+  if (!st || !st.playing || st.done) return;
+  const now = performance.now();
+  if (now - st.last < 380) return;
+  const want = need();
+  const hit = set.src === 'tap' || (!manual && lane === want);
+  if (st.last) st.intv = st.intv * 0.6 + Math.min(2600, Math.max(600, now - st.last)) * 0.4;
+  st.last = now;
+  const t = playSeg(st.i, st.n);
+  const delay = ac ? Math.max(0, (t - ac.currentTime) * 1000) : 0;
+  if (hit) st.on++;
+  st.combo++; st.best = Math.max(st.best, st.combo);
+  st.fx.push({ lane: want, t: now + delay, j: hit ? 'PERFECT' : 'GOOD' });
+  st.i++;
+  if (st.i >= st.n) { st.done = true; setTimeout(finish, 1800); }
+}
+function finish() {
+  if (!st) return;
+  vid.pause();
+  $('sR').textContent = st.i; $('sP').textContent = st.on; $('sC').textContent = st.best;
+  $('endT').innerHTML = st.i >= st.n ? 'SONG <b>DONE</b>' : 'SONG <b>STOPPED</b>';
+  $('end').classList.remove('hide'); $('hud').classList.add('hide');
+  st.playing = false;
+}
+async function begin() {
+  initAudio(); $('msg').textContent = '';
+  if (set.src === 'camera') {
+    try {
+      if (!stream) stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      vid.srcObject = stream; await vid.play();
+    } catch (e) {
+      $('msg').textContent = 'The camera is blocked on this page. Load a video instead, or open the game from its own web address.';
+      return;
+    }
+  } else if (set.src === 'video') {
+    if (!fileURL) { $('msg').textContent = 'Pick a video first.'; $('file').click(); return; }
+    vid.srcObject = null; if (vid.src !== fileURL) vid.src = fileURL;
+    vid.loop = false; vid.pause(); vid.currentTime = 0;
+  }
+  if (set.src !== 'tap' && !pose) {
+    $('msg').textContent = 'Loading body tracking…';
+    try { await loadPose(); $('msg').textContent = ''; }
+    catch (e) { $('msg').textContent = 'Body tracking could not load, so simple motion tracking is on. Tap the screen if a rep is missed.'; }
+  }
+  newGame(); resetDet(); resetPose();
+  $('menu').classList.add('hide'); $('end').classList.add('hide'); $('hud').classList.remove('hide');
+}
+function toMenu() {
+  st = null; vid.pause();
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; vid.srcObject = null; }
+  $('end').classList.add('hide'); $('hud').classList.add('hide'); $('menu').classList.remove('hide');
+}
+$('start').addEventListener('click', begin);
+$('again').addEventListener('click', begin);
+$('toMenu').addEventListener('click', toMenu);
+$('quit').addEventListener('click', toMenu);
+vid.addEventListener('ended', () => { if (st && !st.done) setTimeout(finish, 1200); });
+cv.addEventListener('pointerdown', () => rep(st ? need() : 'D', set.src !== 'tap'));
+addEventListener('keydown', e => {
+  if (e.code === 'Space' && st) { e.preventDefault(); rep(need(), set.src !== 'tap'); }
+  if (e.code === 'Escape' && st) toMenu();
+});
+
+/* ---------- drawing ---------- */
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
+function drawVideo(top) {
+  if (vid.readyState < 2 || !(vid.srcObject || vid.src) || !st) return;
+  const vw = vid.videoWidth, vh = vid.videoHeight, bh = H - top;
+  const s = Math.max(W / vw, bh / vh), dw = vw * s, dh = vh * s;
+  g.save(); g.beginPath(); g.rect(0, top, W, bh); g.clip();
+  if (vid.srcObject) { g.translate(W, 0); g.scale(-1, 1); }
+  const ox = (W - dw) / 2, oy = top + (bh - dh) / 2;
+  g.drawImage(vid, ox, oy, dw, dh);
+  if (lm) {
+    g.fillStyle = '#d4ff3a';
+    for (const k of [0, 11, 12, 13, 14, 15, 16]) { const p = lm[k]; g.beginPath(); g.arc(ox + p.x * dw, oy + p.y * dh, 6, 0, 7); g.fill(); }
+    g.strokeStyle = 'rgba(212,255,58,.7)'; g.lineWidth = 3; g.beginPath();
+    for (const [i, j] of [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16]]) { g.moveTo(ox + lm[i].x * dw, oy + lm[i].y * dh); g.lineTo(ox + lm[j].x * dw, oy + lm[j].y * dh); }
+    g.stroke();
+  }
+  g.restore();
+  const gr = g.createLinearGradient(0, top, 0, top + bh * 0.35);
+  gr.addColorStop(0, '#0c0d10'); gr.addColorStop(1, 'rgba(12,13,16,0)');
+  g.fillStyle = gr; g.fillRect(0, top, W, bh * 0.35);
+}
+function draw(now) {
+  requestAnimationFrame(draw);
+  g.fillStyle = '#0c0d10'; g.fillRect(0, 0, W, H);
+  const vy = H * 0.1, hy = H * 0.44, lw = Math.min(W * 0.27, 150), cx = W / 2;
+  drawVideo(H * 0.4);
+
+  // floor grid
+  g.lineWidth = 1;
+  for (let k = 0; k < 9; k++) {
+    const p = ((k + (now / 900) % 1) / 9) ** 2, y = vy + (hy + 60 - vy) * p;
+    g.strokeStyle = `rgba(255,107,26,${0.06 + p * 0.18})`;
+    g.beginPath(); g.moveTo(cx - (lw * 2.6) * p, y); g.lineTo(cx + (lw * 2.6) * p, y); g.stroke();
+  }
+  const X = (off, y) => cx + off * lw * ((y - vy) / (hy - vy));
+  for (const off of [-1.5, -0.5, 0.5, 1.5]) {
+    g.strokeStyle = 'rgba(244,241,234,.22)'; g.beginPath();
+    g.moveTo(cx, vy); g.lineTo(X(off, hy + 60), hy + 60); g.stroke();
+  }
+
+  // game timing
+  let base = (now / 1400) % 1, want = 'D', idx = 0;
+  if (st) {
+    const since = now - st.t0;
+    if (!st.playing && since > 3000) {
+      st.playing = true; st.last = 0; st.t0 = now;
+      if (set.src === 'video' && vid.src) vid.play().catch(() => {});
+    }
+    want = st.done ? '' : need(); idx = st.i;
+    base = st.playing ? (st.last ? Math.min(1, (now - st.last) / st.intv) : 1) : 0;
+    if (st.playing && st.last && now - st.last > 3500) st.combo = 0;
+    if (st.playing && !st.done && set.src !== 'tap' && vid.readyState >= 2 && now - lastDet > 30) {
+      const vt = vid.srcObject ? now : vid.currentTime;
+      if (vt !== lastVT && pose) { lastVT = vt; lastDet = now; try { poseStep(now); } catch (e) { pose = null; } }
+      else if (vt !== lastVT) { lastVT = vt; lastDet = now; const r = detect(!!vid.srcObject); if (r) { repLogic(r.sy, r.sx); if (dbg.log.length < 2000) dbg.log.push([+(vid.currentTime || 0).toFixed(2), +r.sy.toFixed(2), +r.sx.toFixed(2), +aY.toFixed(2), rs]); } }
+    }
+  }
+
+  // hit rings
+  ['L', 'D', 'R'].forEach((ln, k) => {
+    const x = cx + (k - 1) * lw, act = ln === want;
+    g.lineWidth = act ? 4 : 2; g.strokeStyle = act ? COL[ln] : 'rgba(244,241,234,.35)';
+    g.beginPath(); g.ellipse(x, hy, lw * 0.42, 18, 0, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = act ? COL[ln] : 'rgba(244,241,234,.55)';
+    g.font = '800 12px Inter,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(NAME[ln], x, hy);
+  });
+
+  // notes
+  const pat = st ? st.pat : 'DLRD', left = st ? st.n - st.i : 4;
+  for (let j = Math.min(3, left - 1); j >= 0; j--) {
+    const u = base - j * 0.34; if (u < 0) continue;
+    const ln = pat[(idx + j) % pat.length], k = ln === 'L' ? -1 : ln === 'R' ? 1 : 0;
+    const y = vy + (hy - vy) * u, x = cx + k * lw * u, w = lw * 0.72 * Math.max(0.15, u), h = 6 + 12 * u;
+    const pulse = j === 0 && u >= 1 ? 1 + 0.08 * Math.sin(now / 90) : 1;
+    g.fillStyle = COL[ln]; g.shadowColor = COL[ln]; g.shadowBlur = 16 * u;
+    rr(x - w * pulse / 2, y - h / 2, w * pulse, h, h / 2); g.fill(); g.shadowBlur = 0;
+  }
+
+  // hit effects
+  if (st) st.fx = st.fx.filter(f => {
+    const a = (now - f.t) / 600; if (a < 0) return true; if (a > 1) return false;
+    const k = f.lane === 'L' ? -1 : f.lane === 'R' ? 1 : 0, x = cx + k * lw;
+    g.globalAlpha = 1 - a; g.strokeStyle = COL[f.lane]; g.lineWidth = 6 * (1 - a);
+    g.beginPath(); g.ellipse(x, hy, lw * (0.42 + a * 0.5), 18 + a * 26, 0, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = f.j === 'PERFECT' ? '#d4ff3a' : '#f4f1ea';
+    g.font = `400 ${Math.round(30 + 10 * (1 - a))}px Anton,Impact,sans-serif`; g.textAlign = 'center';
+    g.fillText(f.j, cx, hy - 70 - a * 30); g.globalAlpha = 1;
+    return true;
+  });
+
+  // header + counters
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  g.fillStyle = '#f4f1ea'; g.font = '400 30px Anton,Impact,sans-serif';
+  g.fillText('REP RUSH', cx, H * 0.065);
+  if (st) {
+    g.fillStyle = '#2a2b31'; g.fillRect(0, 0, W, 5);
+    g.fillStyle = '#ff6b1a'; g.fillRect(0, 0, W * st.i / st.n, 5);
+    if (!st.playing) {
+      const n = Math.ceil(3 - (now - st.t0) / 1000);
+      g.font = '400 96px Anton,Impact,sans-serif'; g.fillStyle = '#f4f1ea';
+      g.fillText(n > 0 ? n : 'GO', cx, hy - 60);
+    } else {
+      g.font = '400 54px Anton,Impact,sans-serif'; g.fillStyle = '#f4f1ea';
+      g.fillText(`${st.i}/${st.n}`, cx, hy + 84);
+      if (st.combo > 1) { g.font = '800 15px Inter,sans-serif'; g.fillStyle = '#d4ff3a'; g.fillText(`COMBO ×${st.combo}`, cx, hy + 110); }
+    }
+  }
+}
+requestAnimationFrame(draw);
+
+/* keep settings across a page update */
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ ...set }));
+const startUp = d => { if (d && typeof d === 'object') for (const k of Object.keys(set)) if (k in d) set[k] = d[k]; syncUI(); };
+hot?.ready ? hot.ready(startUp) : startUp(hot?.data ?? {});
+}
+</script>
+</body>
+</html>
